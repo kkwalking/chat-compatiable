@@ -61,6 +61,7 @@ func TestHandleResponses(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	var body struct {
+		ID     string `json:"id"`
 		Object string `json:"object"`
 		Status string `json:"status"`
 		Model  string `json:"model"`
@@ -81,6 +82,84 @@ func TestHandleResponses(t *testing.T) {
 	if got := body.Output[0].Content[0].Text; got != "Hello from upstream" {
 		t.Fatalf("output text = %q, want Hello from upstream", got)
 	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/v1/responses/"+body.ID, nil)
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get response status = %d, body = %s", getRec.Code, getRec.Body.String())
+	}
+}
+
+func TestHandleResponsesWithPreviousResponseID(t *testing.T) {
+	var calls int
+	var secondMessages []chatcompat.Message
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var req chatcompat.Request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode upstream request: %v", err)
+		}
+		if calls == 2 {
+			secondMessages = append([]chatcompat.Message(nil), req.Messages...)
+		}
+		writeJSON(w, http.StatusOK, chatcompat.Response{
+			ID:      "chatcmpl_test",
+			Object:  "chat.completion",
+			Created: 123,
+			Model:   "deepseek-chat",
+			Choices: []chatcompat.Choice{
+				{
+					Index:   0,
+					Message: chatcompat.Message{Role: "assistant", Content: "answer"},
+				},
+			},
+		})
+	}))
+	defer upstream.Close()
+
+	cfg := testServerConfig(upstream.URL)
+	handler := NewServer(cfg, provider.NewRouter(cfg), slog.Default())
+
+	firstID := createTestResponse(t, handler, `{"model":"codex-deepseek","input":"first"}`)
+	_ = createTestResponse(t, handler, `{"model":"codex-deepseek","previous_response_id":"`+firstID+`","input":"second"}`)
+
+	if calls != 2 {
+		t.Fatalf("upstream calls = %d, want 2", calls)
+	}
+	if len(secondMessages) != 3 {
+		t.Fatalf("second request messages length = %d, want 3: %#v", len(secondMessages), secondMessages)
+	}
+	if secondMessages[0].Role != "user" || secondMessages[0].Content != "first" {
+		t.Fatalf("missing previous user message: %#v", secondMessages)
+	}
+	if secondMessages[1].Role != "assistant" || secondMessages[1].Content != "answer" {
+		t.Fatalf("missing previous assistant message: %#v", secondMessages)
+	}
+	if secondMessages[2].Role != "user" || secondMessages[2].Content != "second" {
+		t.Fatalf("missing current user message: %#v", secondMessages)
+	}
+}
+
+func createTestResponse(t *testing.T, handler http.Handler, body string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var parsed struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if parsed.ID == "" {
+		t.Fatal("response id is empty")
+	}
+	return parsed.ID
 }
 
 func testServerConfig(baseURL string) config.Config {

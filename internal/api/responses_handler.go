@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/kkwalking/chat-compatiable/internal/chatcompat"
 	"github.com/kkwalking/chat-compatiable/internal/convert"
 	"github.com/kkwalking/chat-compatiable/internal/provider"
 	"github.com/kkwalking/chat-compatiable/internal/responses"
+	"github.com/kkwalking/chat-compatiable/internal/store"
 )
 
 func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
@@ -23,11 +25,6 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "model is required", "invalid_request_error", "model", "missing_required_parameter")
 		return
 	}
-	if req.PreviousResponse != "" {
-		writeAPIError(w, http.StatusBadRequest, "previous_response_id is not supported yet", "invalid_request_error", "previous_response_id", "unsupported_parameter")
-		return
-	}
-
 	upstream, model, err := s.router.Resolve(req.Model)
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, err.Error(), "invalid_request_error", "model", "model_not_found")
@@ -43,6 +40,14 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "invalid_request_error", "", "conversion_error")
 		return
 	}
+	if req.PreviousResponse != "" {
+		previous, ok := s.store.Get(req.PreviousResponse)
+		if !ok {
+			writeAPIError(w, http.StatusNotFound, "previous_response_id was not found", "invalid_request_error", "previous_response_id", "response_not_found")
+			return
+		}
+		chatReq.Messages = append(previous.Messages, chatReq.Messages...)
+	}
 
 	client := provider.NewClient(upstream)
 	if req.Stream {
@@ -57,7 +62,29 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := convert.ChatToResponses(chatResp, model, s.cfg.Compatibility.ExposeUpstreamModelName)
+	s.store.Save(store.Entry{
+		Response: resp,
+		Messages: appendAssistantMessages(chatReq.Messages, chatResp),
+	})
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleGetResponse(w http.ResponseWriter, r *http.Request) {
+	responseID := r.PathValue("response_id")
+	entry, ok := s.store.Get(responseID)
+	if !ok {
+		writeAPIError(w, http.StatusNotFound, "response was not found", "invalid_request_error", "response_id", "response_not_found")
+		return
+	}
+	writeJSON(w, http.StatusOK, entry.Response)
+}
+
+func appendAssistantMessages(messages []chatcompat.Message, chatResp chatcompat.Response) []chatcompat.Message {
+	next := append([]chatcompat.Message(nil), messages...)
+	if len(chatResp.Choices) == 0 {
+		return next
+	}
+	return append(next, chatResp.Choices[0].Message)
 }
 
 func (s *Server) writeUpstreamError(w http.ResponseWriter, err error) {

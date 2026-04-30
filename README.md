@@ -44,3 +44,21 @@ curl -N http://localhost:8080/v1/responses \
     "stream": true
   }'
 ```
+
+Retrieve a stored response:
+
+```bash
+curl http://localhost:8080/v1/responses/resp_xxx
+```
+
+Continue from a stored response:
+
+```bash
+curl http://localhost:8080/v1/responses \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "codex-deepseek",
+    "previous_response_id": "resp_xxx",
+    "input": "Continue from the previous answer."
+  }'
+```

@@ -9,6 +9,8 @@ import (
 	"github.com/kkwalking/chat-compatiable/internal/chatcompat"
 	"github.com/kkwalking/chat-compatiable/internal/config"
 	"github.com/kkwalking/chat-compatiable/internal/provider"
+	"github.com/kkwalking/chat-compatiable/internal/responses"
+	"github.com/kkwalking/chat-compatiable/internal/store"
 )
 
 func (s *Server) handleResponseStream(w http.ResponseWriter, r *http.Request, client *provider.Client, chatReq chatcompat.Request, model config.Model) {
@@ -127,30 +129,38 @@ func (s *Server) handleResponseStream(w http.ResponseWriter, r *http.Request, cl
 			},
 		},
 	})
-	writeSSE(w, flusher, "response.completed", map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":         responseID,
-			"object":     "response",
-			"created_at": createdAt,
-			"status":     "completed",
-			"model":      model.PublicName,
-			"output": []any{
-				map[string]any{
-					"id":     messageID,
-					"type":   "message",
-					"status": "completed",
-					"role":   "assistant",
-					"content": []any{
-						map[string]any{
-							"type":        "output_text",
-							"text":        fullText,
-							"annotations": []any{},
-						},
+	response := responses.Response{
+		ID:        responseID,
+		Object:    "response",
+		CreatedAt: createdAt,
+		Status:    "completed",
+		Model:     model.PublicName,
+		Output: []responses.OutputItem{
+			{
+				ID:     messageID,
+				Type:   "message",
+				Status: "completed",
+				Role:   "assistant",
+				Content: []responses.ContentPart{
+					{
+						Type:        "output_text",
+						Text:        fullText,
+						Annotations: []any{},
 					},
 				},
 			},
 		},
+	}
+	s.store.Save(store.Entry{
+		Response: response,
+		Messages: append(chatReq.Messages, chatcompat.Message{
+			Role:    "assistant",
+			Content: fullText,
+		}),
+	})
+	writeSSE(w, flusher, "response.completed", map[string]any{
+		"type":     "response.completed",
+		"response": response,
 	})
 }
 

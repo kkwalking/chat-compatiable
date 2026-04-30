@@ -6,12 +6,14 @@ import (
 
 	"github.com/kkwalking/chat-compatiable/internal/config"
 	"github.com/kkwalking/chat-compatiable/internal/provider"
+	"github.com/kkwalking/chat-compatiable/internal/store"
 )
 
 type Server struct {
 	cfg    config.Config
 	router *provider.Router
 	logger *slog.Logger
+	store  *store.Memory
 	mux    *http.ServeMux
 }
 
@@ -20,6 +22,7 @@ func NewServer(cfg config.Config, router *provider.Router, logger *slog.Logger) 
 		cfg:    cfg,
 		router: router,
 		logger: logger,
+		store:  store.NewMemory(),
 		mux:    http.NewServeMux(),
 	}
 	s.routes()
@@ -30,6 +33,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/models", s.handleModels)
 	s.mux.HandleFunc("POST /v1/responses", s.handleResponses)
+	s.mux.HandleFunc("GET /v1/responses/{response_id}", s.handleGetResponse)
 }
 
 func (s *Server) withAccessLog(next http.Handler) http.Handler {
