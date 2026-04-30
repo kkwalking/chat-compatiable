@@ -1,0 +1,36 @@
+{
+  "providers": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "base_url": "https://api.deepseek.com",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "timeout_seconds": 120,
+      "supports_stream": true,
+      "supports_tools": true,
+      "supports_json_schema": false
+    }
+  ],
+  "models": [
+    {
+      "public_name": "codex-deepseek",
+      "provider_id": "deepseek",
+      "upstream_model": "deepseek-chat",
+      "enabled": true,
+      "capabilities": {
+        "text": true,
+        "stream": true,
+        "tools": true,
+        "json_schema": false,
+        "reasoning": false
+      }
+    }
+  ],
+  "compatibility": {
+    "unsupported_tool_policy": "error",
+    "unsupported_json_schema_policy": "error",
+    "instructions_role": "system",
+    "store_responses": false,
+    "expose_upstream_model_name": false
+  }
+}
